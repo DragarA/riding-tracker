@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DemoBanner } from "@/components/demo-banner";
 import { SignOutButton } from "@/components/sign-out-button";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -19,6 +20,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </nav>
         </div>
       </header>
+      <DemoBanner />
       <main className="mx-auto max-w-6xl px-4 py-8">{children}</main>
     </div>
   );

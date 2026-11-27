@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { signIn } from "next-auth/react";
+import { enterDemoMode, exitDemoMode } from "@/lib/demo-store";
 
 export default function SignInPage() {
   const registrationEnabled = process.env.NEXT_PUBLIC_ALLOW_REGISTRATION === "true";
@@ -13,6 +14,7 @@ export default function SignInPage() {
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
+    exitDemoMode();
     const result = await signIn("credentials", {
       email,
       password,
@@ -24,6 +26,11 @@ export default function SignInPage() {
     } else {
       window.location.href = "/dashboard";
     }
+  };
+
+  const handleEnterDemo = () => {
+    enterDemoMode();
+    window.location.href = "/dashboard";
   };
 
   return (
@@ -60,6 +67,18 @@ export default function SignInPage() {
             Enter Console
           </button>
         </form>
+        <div className="mt-5 border-t border-stable-ink/10 pt-5">
+          <button
+            type="button"
+            onClick={handleEnterDemo}
+            className="stable-button-secondary w-full"
+          >
+            Try Live Demo (Sample Data)
+          </button>
+          <p className="mt-2 text-center text-xs text-stable-ink/60">
+            Explore Dashboard, Riders, Boarders &amp; Expenses without signing in.
+          </p>
+        </div>
         {registrationEnabled ? (
           <div className="mt-6 text-center text-sm">
             <Link href="/register" className="text-stable-saddle underline">

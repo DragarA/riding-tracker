@@ -1,10 +1,25 @@
 # Stable Manager
 
 [![CI](https://github.com/DragarA/riding-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/DragarA/riding-tracker/actions/workflows/ci.yml)
-[![Live App](https://img.shields.io/badge/Live-Vercel-black.svg)](https://riding-tracker.vercel.app)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Try_Now-2F4F3E?style=flat)](https://riding-tracker.vercel.app/demo)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
 Production ranch management web app for tracking riding lessons, terrain rides, boarding fees, expenses, and monthly billing. Built with **Next.js 16 App Router**, **React 19**, **Prisma 7**, **PostgreSQL**, **NextAuth v5**, and **Zod**.
+
+> **Try it without signing in:** Open the [Live Demo](https://riding-tracker.vercel.app/demo) (or click **Try Live Demo** on `/signin`) to explore the console interactively with sandboxed, browser-local sample data.
+
+## Screenshots
+
+![Monthly Dashboard](./docs/screenshots/dashboard.png)
+
+<details>
+<summary>More screens (Rider Input &amp; Boarder Batch Billing)</summary>
+
+![Rider Input](./docs/screenshots/riders.png)
+
+![Boarder Batch Billing](./docs/screenshots/boarders.png)
+
+</details>
 
 ## Features
 - Monthly dashboard with totals and projected revenue
