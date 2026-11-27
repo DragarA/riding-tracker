@@ -1,6 +1,10 @@
 # Stable Manager
 
-Production-ready ranch web app for tracking riding lessons and boarding fees. Built with Next.js App Router, Prisma, and Postgres.
+[![CI](https://github.com/DragarA/riding-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/DragarA/riding-tracker/actions/workflows/ci.yml)
+[![Live App](https://img.shields.io/badge/Live-Vercel-black.svg)](https://riding-tracker.vercel.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+
+Production ranch management web app for tracking riding lessons, terrain rides, boarding fees, expenses, and monthly billing. Built with **Next.js 16 App Router**, **React 19**, **Prisma 7**, **PostgreSQL**, **NextAuth v5**, and **Zod**.
 
 ## Features
 - Monthly dashboard with totals and projected revenue
@@ -53,3 +57,7 @@ Production-ready ranch web app for tracking riding lessons and boarding fees. Bu
 ## Notes
 - For production migrations, use `prisma migrate deploy`.
 - The first admin account is created at `/register`.
+
+## License
+
+[MIT](./LICENSE)
