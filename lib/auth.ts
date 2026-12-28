@@ -14,9 +14,11 @@ const providers = [
     async authorize(credentials) {
       if (!credentials?.email || !credentials.password) return null;
 
-      const user = await prisma.user.findUnique({
-        where: { email: credentials.email as string }
-      });
+      // Registration stores emails in lowercase.
+      const email = String(credentials.email).trim();
+      const user =
+        (await prisma.user.findUnique({ where: { email: email.toLowerCase() } })) ??
+        (await prisma.user.findUnique({ where: { email } }));
 
       if (!user?.passwordHash) return null;
 
@@ -37,6 +39,11 @@ const providers = [
     : [])
 ];
 
+const allowedEmails = (process.env.ALLOWED_EMAILS ?? "")
+  .split(",")
+  .map((email) => email.trim().toLowerCase())
+  .filter(Boolean);
+
 const hasOAuthProvider = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET;
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
@@ -48,11 +55,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   logger: {
     error: (error) => {
       // Suppress expected CredentialsSignin errors (invalid login attempts)
-      if (error.name === "CredentialsSignin") return;
+      if ((error as { type?: string }).type === "CredentialsSignin") return;
       console.error(error);
     }
   },
   callbacks: {
+    // Every account has full access, so Google sign-in needs an explicit list.
+    signIn({ account, profile }) {
+      if (account?.provider !== "google") return true;
+      const email = profile?.email?.toLowerCase();
+      return Boolean(email && profile?.email_verified && allowedEmails.includes(email));
+    },
     jwt({ token, user }) {
       if (user) {
         token.id = user.id;
