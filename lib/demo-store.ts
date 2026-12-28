@@ -1,5 +1,16 @@
+import { boardingTotal, lessonTotal, monthsEndingAt, round2, shiftMonth } from "@/lib/billing";
+import {
+  boardingCreateSchema,
+  boardingUpdateSchema,
+  clientCreateSchema,
+  clientUpdateSchema,
+  expenseSchema,
+  lessonCreateSchema,
+  lessonUpdateSchema
+} from "@/lib/schemas";
+
 export const DEMO_COOKIE_NAME = "stable_demo";
-const DEMO_STORAGE_KEY = "stable-manager-demo-v1";
+const DEMO_STORAGE_KEY = "stable-manager-demo-v2";
 
 export interface DemoClient {
   id: string;
@@ -119,6 +130,21 @@ function buildInitialDemoState(): DemoState {
     { id: "demo-e4", date: d(prevMonth, prevYear, 6), description: "Monthly feed & mineral blocks", cost: 310, createdAt: isoNow }
   ];
 
+  // Older, fully paid months give the six-month chart something to show.
+  [[7, 6, 2, 295], [8, 8, 3, 380], [9, 7, 2, 520], [6, 8, 1, 410]].forEach(([maya, luka, terrain, cost], i) => {
+    const past = shiftMonth({ month, year }, -2 - i);
+    const base = { ...past, paid: true, createdAt: isoNow };
+    lessons.push(
+      { ...base, id: `demo-lh${i}a`, clientId: "demo-c1", hours: maya, rateAtTime: 35, terrainRides: terrain, totalOwed: lessonTotal(maya, 35, terrain) },
+      { ...base, id: `demo-lh${i}b`, clientId: "demo-c2", hours: luka, rateAtTime: 40, terrainRides: 0, totalOwed: lessonTotal(luka, 40, 0) }
+    );
+    boarding.push(
+      { ...base, id: `demo-bh${i}a`, clientId: "demo-c5", baseRateAtTime: 420, additionalFees: 0, notes: null, totalOwed: 420 },
+      { ...base, id: `demo-bh${i}b`, clientId: "demo-c6", baseRateAtTime: 450, additionalFees: 0, notes: null, totalOwed: 450 }
+    );
+    expenses.push({ id: `demo-eh${i}`, date: d(past.month, past.year, 8), description: "Feed and bedding", cost, createdAt: isoNow });
+  });
+
   return { clients, lessons, boarding, expenses };
 }
 
@@ -149,238 +175,157 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-function parseBody(init?: RequestInit): Record<string, unknown> {
-  if (!init?.body || typeof init.body !== "string") return {};
-  try {
-    return JSON.parse(init.body) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
+let lastId = 0;
+const newId = (prefix: string) => `demo-${prefix}-${Date.now()}-${lastId++}`;
 
+const inMonth = (iso: string, month: number, year: number) => {
+  const date = new Date(iso);
+  return date.getUTCMonth() + 1 === month && date.getUTCFullYear() === year;
+};
+
+/** Answers the app's own API calls from browser storage, using the same rules as the server. */
 export function handleDemoApiRequest(urlString: string, init?: RequestInit): Response | null {
   const url = new URL(urlString, window.location.origin);
-  const path = url.pathname;
-  const method = (init?.method ?? "GET").toUpperCase();
+  const match = url.pathname.match(/^\/api\/(clients|lessons|boarding|expenses|summary)(?:\/([^/]+))?$/);
+  if (!match) return null;
 
-  if (
-    !path.startsWith("/api/clients") &&
-    !path.startsWith("/api/lessons") &&
-    !path.startsWith("/api/boarding") &&
-    !path.startsWith("/api/expenses")
-  ) {
-    return null;
-  }
+  const [, resource, id] = match;
+  const method = (init?.method ?? "GET").toUpperCase();
+  const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  const month = Number(url.searchParams.get("month"));
+  const year = Number(url.searchParams.get("year"));
+  const now = new Date().toISOString();
 
   const state = loadState();
-  const clientById = (id: string) =>
-    state.clients.find((c) => c.id === id) ?? {
-      id,
-      name: "Unknown Client",
-      type: "RIDER" as const,
-      defaultRate: 0,
-      baseBoardingRate: 0,
-      active: true,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-
-  // /api/clients
-  if (path === "/api/clients") {
-    if (method === "GET") {
-      const includeInactive = url.searchParams.get("includeInactive") === "true";
-      const list = state.clients
-        .filter((c) => includeInactive || c.active)
-        .sort((a, b) => a.name.localeCompare(b.name));
-      return jsonResponse(list);
-    }
-    if (method === "POST") {
-      const body = parseBody(init);
-      const now = new Date().toISOString();
-      const created: DemoClient = {
-        id: `demo-c-${Date.now()}`,
-        name: String(body.name ?? ""),
-        type: body.type === "BOARDER" ? "BOARDER" : "RIDER",
-        defaultRate: Number(body.defaultRate ?? 0),
-        baseBoardingRate: Number(body.baseBoardingRate ?? 0),
-        active: body.active !== false,
-        createdAt: now,
-        updatedAt: now
-      };
-      state.clients.push(created);
-      saveState(state);
-      return jsonResponse(created, 201);
-    }
-  }
-
-  const clientMatch = path.match(/^\/api\/clients\/([^/]+)$/);
-  if (clientMatch && method === "PATCH") {
-    const id = clientMatch[1];
-    const body = parseBody(init);
-    const idx = state.clients.findIndex((c) => c.id === id);
-    if (idx === -1) return jsonResponse({ error: "Not found" }, 404);
-    const current = state.clients[idx];
-    const updated: DemoClient = {
-      ...current,
-      name: body.name !== undefined ? String(body.name) : current.name,
-      defaultRate: body.defaultRate !== undefined ? Number(body.defaultRate) : current.defaultRate,
-      baseBoardingRate: body.baseBoardingRate !== undefined ? Number(body.baseBoardingRate) : current.baseBoardingRate,
-      active: body.active !== undefined ? Boolean(body.active) : current.active,
-      updatedAt: new Date().toISOString()
-    };
-    state.clients[idx] = updated;
+  const withClient = <T extends { clientId: string }>(row: T) => ({
+    ...row,
+    client: state.clients.find((client) => client.id === row.clientId)
+  });
+  const save = (data: unknown, status = 200) => {
     saveState(state);
-    return jsonResponse(updated);
+    return jsonResponse(data, status);
+  };
+  const invalid = (error?: { issues: { message: string }[] }) =>
+    jsonResponse({ error: error?.issues[0]?.message ?? "Check the values." }, 400);
+  const missing = () => jsonResponse({ error: "This entry no longer exists. Reload the page." }, 404);
+
+  if (method === "DELETE" && id) {
+    if (resource === "lessons") state.lessons = state.lessons.filter((row) => row.id !== id);
+    if (resource === "boarding") state.boarding = state.boarding.filter((row) => row.id !== id);
+    if (resource === "expenses") state.expenses = state.expenses.filter((row) => row.id !== id);
+    return save({ ok: true });
   }
 
-  // /api/lessons
-  if (path === "/api/lessons") {
+  if (resource === "summary") {
+    return jsonResponse(
+      monthsEndingAt({ month, year }, 6).map((m) => ({
+        ...m,
+        income: round2(
+          [...state.lessons, ...state.boarding]
+            .filter((row) => row.month === m.month && row.year === m.year)
+            .reduce((total, row) => total + row.totalOwed, 0)
+        ),
+        expenses: round2(
+          state.expenses.filter((e) => inMonth(e.date, m.month, m.year)).reduce((total, e) => total + e.cost, 0)
+        )
+      }))
+    );
+  }
+
+  if (resource === "clients") {
     if (method === "GET") {
-      const month = Number(url.searchParams.get("month"));
-      const year = Number(url.searchParams.get("year"));
-      const filtered = Number.isFinite(month) && Number.isFinite(year)
-        ? state.lessons.filter((l) => l.month === month && l.year === year)
-        : state.lessons;
-      return jsonResponse(filtered.map((l) => ({ ...l, client: clientById(l.clientId) })));
-    }
-    if (method === "POST") {
-      const body = parseBody(init);
-      const hours = Number(body.hours ?? 0);
-      const rateAtTime = Number(body.rateAtTime ?? 0);
-      const terrainRides = Math.max(0, Math.trunc(Number(body.terrainRides ?? 0) || 0));
-      const totalOwed = Number((hours * rateAtTime + terrainRides * 50).toFixed(2));
-      const now = new Date();
-      const created: DemoLessonLog = {
-        id: `demo-l-${Date.now()}`,
-        clientId: String(body.clientId ?? ""),
-        hours,
-        rateAtTime,
-        terrainRides,
-        totalOwed,
-        month: Number(body.month) || now.getMonth() + 1,
-        year: Number(body.year) || now.getFullYear(),
-        paid: false,
-        createdAt: now.toISOString()
-      };
-      state.lessons.unshift(created);
-      saveState(state);
-      return jsonResponse({ ...created, client: clientById(created.clientId) }, 201);
-    }
-  }
-
-  const lessonMatch = path.match(/^\/api\/lessons\/([^/]+)$/);
-  if (lessonMatch) {
-    const id = lessonMatch[1];
-    if (method === "PATCH") {
-      const body = parseBody(init);
-      const item = state.lessons.find((l) => l.id === id);
-      if (!item) return jsonResponse({ error: "Not found" }, 404);
-      if (body.paid !== undefined) item.paid = Boolean(body.paid);
-      saveState(state);
-      return jsonResponse({ ...item, client: clientById(item.clientId) });
-    }
-    if (method === "DELETE") {
-      state.lessons = state.lessons.filter((l) => l.id !== id);
-      saveState(state);
-      return jsonResponse({ ok: true });
-    }
-  }
-
-  // /api/boarding
-  if (path === "/api/boarding") {
-    if (method === "GET") {
-      const month = Number(url.searchParams.get("month"));
-      const year = Number(url.searchParams.get("year"));
-      const filtered = Number.isFinite(month) && Number.isFinite(year)
-        ? state.boarding.filter((b) => b.month === month && b.year === year)
-        : state.boarding;
-      return jsonResponse(filtered.map((b) => ({ ...b, client: clientById(b.clientId) })));
-    }
-    if (method === "POST") {
-      const body = parseBody(init);
-      const entries = Array.isArray(body.entries) ? (body.entries as Array<Record<string, unknown>>) : [];
-      const now = new Date().toISOString();
-      const created = entries.map((entry, index) => {
-        const baseRateAtTime = Number(entry.baseRateAtTime ?? 0);
-        const additionalFees = Number(entry.additionalFees ?? 0);
-        const item: DemoBoardingLog = {
-          id: `demo-b-${Date.now()}-${index}`,
-          clientId: String(entry.clientId ?? ""),
-          month: Number(entry.month),
-          year: Number(entry.year),
-          baseRateAtTime,
-          additionalFees,
-          notes: entry.notes ? String(entry.notes) : null,
-          totalOwed: Number((baseRateAtTime + additionalFees).toFixed(2)),
-          paid: false,
-          createdAt: now
-        };
-        state.boarding.unshift(item);
-        return { ...item, client: clientById(item.clientId) };
-      });
-      saveState(state);
-      return jsonResponse(created, 201);
-    }
-  }
-
-  const boardingMatch = path.match(/^\/api\/boarding\/([^/]+)$/);
-  if (boardingMatch) {
-    const id = boardingMatch[1];
-    if (method === "PATCH") {
-      const body = parseBody(init);
-      const item = state.boarding.find((b) => b.id === id);
-      if (!item) return jsonResponse({ error: "Not found" }, 404);
-      if (body.paid !== undefined) item.paid = Boolean(body.paid);
-      saveState(state);
-      return jsonResponse({ ...item, client: clientById(item.clientId) });
-    }
-    if (method === "DELETE") {
-      state.boarding = state.boarding.filter((b) => b.id !== id);
-      saveState(state);
-      return jsonResponse({ ok: true });
-    }
-  }
-
-  // /api/expenses
-  if (path === "/api/expenses") {
-    if (method === "GET") {
-      const month = Number(url.searchParams.get("month"));
-      const year = Number(url.searchParams.get("year"));
-      const filtered = Number.isFinite(month) && Number.isFinite(year)
-        ? state.expenses.filter((e) => {
-            const dt = new Date(e.date);
-            return dt.getUTCMonth() + 1 === month && dt.getUTCFullYear() === year;
-          })
-        : state.expenses;
+      const all = url.searchParams.get("includeInactive") === "true";
       return jsonResponse(
-        [...filtered].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        state.clients.filter((c) => all || c.active).sort((a, b) => a.name.localeCompare(b.name))
       );
     }
     if (method === "POST") {
-      const body = parseBody(init);
-      const dateInput = String(body.date ?? "");
-      const [day, month, year] = dateInput.split(".").map((part) => Number(part));
-      const dt = day && month && year ? new Date(Date.UTC(year, month - 1, day)) : new Date();
-      const created: DemoExpense = {
-        id: `demo-e-${Date.now()}`,
-        date: dt.toISOString(),
-        description: String(body.description ?? ""),
-        cost: Number(body.cost ?? 0),
-        createdAt: new Date().toISOString()
-      };
-      state.expenses.unshift(created);
-      saveState(state);
-      return jsonResponse(created, 201);
+      const parsed = clientCreateSchema.safeParse(body);
+      if (!parsed.success) return invalid(parsed.error);
+      const created = { ...parsed.data, id: newId("c"), active: true, createdAt: now, updatedAt: now };
+      state.clients.push(created);
+      return save(created, 201);
     }
+    const parsed = clientUpdateSchema.safeParse(body);
+    if (!parsed.success) return invalid(parsed.error);
+    const client = state.clients.find((c) => c.id === id);
+    if (!client) return missing();
+    return save(Object.assign(client, parsed.data, { updatedAt: now }));
   }
 
-  const expenseMatch = path.match(/^\/api\/expenses\/([^/]+)$/);
-  if (expenseMatch && method === "DELETE") {
-    const id = expenseMatch[1];
-    state.expenses = state.expenses.filter((e) => e.id !== id);
-    saveState(state);
-    return jsonResponse({ ok: true });
+  if (resource === "lessons") {
+    if (method === "GET") {
+      return jsonResponse(state.lessons.filter((l) => l.month === month && l.year === year).map(withClient));
+    }
+    if (method === "POST") {
+      const parsed = lessonCreateSchema.safeParse(body);
+      if (!parsed.success) return invalid(parsed.error);
+      const { hours, rateAtTime, terrainRides } = parsed.data;
+      const created = {
+        ...parsed.data,
+        id: newId("l"),
+        totalOwed: lessonTotal(hours, rateAtTime, terrainRides),
+        paid: false,
+        createdAt: now
+      };
+      state.lessons.unshift(created);
+      return save(withClient(created), 201);
+    }
+    const parsed = lessonUpdateSchema.safeParse(body);
+    if (!parsed.success) return invalid(parsed.error);
+    const lesson = state.lessons.find((l) => l.id === id);
+    if (!lesson) return missing();
+    Object.assign(lesson, parsed.data);
+    lesson.totalOwed = lessonTotal(lesson.hours, lesson.rateAtTime, lesson.terrainRides);
+    return save(lesson);
   }
 
-  return null;
+  if (resource === "boarding") {
+    if (method === "GET") {
+      return jsonResponse(state.boarding.filter((b) => b.month === month && b.year === year).map(withClient));
+    }
+    if (method === "POST") {
+      const parsed = boardingCreateSchema.safeParse(body);
+      if (!parsed.success) return invalid(parsed.error);
+      const { entries } = parsed.data;
+      const billed = entries.some((e) =>
+        state.boarding.some((b) => b.clientId === e.clientId && b.month === e.month && b.year === e.year)
+      );
+      if (billed) return jsonResponse({ error: "Already billed for this month." }, 409);
+      const created = entries.map((entry) => ({
+        ...entry,
+        id: newId("b"),
+        totalOwed: boardingTotal(entry.baseRateAtTime, entry.additionalFees),
+        paid: false,
+        createdAt: now
+      }));
+      state.boarding.unshift(...created);
+      return save(created, 201);
+    }
+    const parsed = boardingUpdateSchema.safeParse(body);
+    if (!parsed.success) return invalid(parsed.error);
+    const bill = state.boarding.find((b) => b.id === id);
+    if (!bill) return missing();
+    const { notes, ...changes } = parsed.data;
+    Object.assign(bill, changes, "notes" in (body as object) ? { notes } : {});
+    bill.totalOwed = boardingTotal(bill.baseRateAtTime, bill.additionalFees);
+    return save(bill);
+  }
+
+  if (method === "GET") {
+    return jsonResponse(
+      state.expenses.filter((e) => inMonth(e.date, month, year)).sort((a, b) => b.date.localeCompare(a.date))
+    );
+  }
+  const parsed = expenseSchema.safeParse(body);
+  if (!parsed.success) return invalid(parsed.error);
+  const values = { ...parsed.data, date: new Date(parsed.data.date).toISOString() };
+  if (method === "POST") {
+    const created = { ...values, id: newId("e"), createdAt: now };
+    state.expenses.unshift(created);
+    return save(created, 201);
+  }
+  const expense = state.expenses.find((e) => e.id === id);
+  if (!expense) return missing();
+  return save(Object.assign(expense, values));
 }

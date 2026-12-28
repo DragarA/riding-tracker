@@ -22,10 +22,12 @@ Production ranch management web app for tracking riding lessons, terrain rides, 
 </details>
 
 ## Features
-- Monthly dashboard with totals and projected revenue
-- Rider input screen with auto-calculation and rate overrides
-- Boarder batch billing with one-click monthly commit
-- NextAuth authentication (email/password, optional Google)
+- Monthly dashboard: unpaid, income, expenses, profit and a six-month chart
+- Lessons with hours, terrain rides and an adjustable rate; entries can be edited later
+- Boarding bills with extras, one by one or all at once, never twice for the same month
+- Expenses by date
+- Riders and boarders can be archived and restored
+- Email and password sign-in, optional Google sign-in for listed emails
 
 ## Tech Stack
 - Next.js App Router
@@ -43,7 +45,7 @@ Production ranch management web app for tracking riding lessons, terrain rides, 
    - `DATABASE_URL`
    - `NEXTAUTH_SECRET` (random 32+ chars)
    - `NEXTAUTH_URL` (e.g. `http://localhost:3000`)
-   - Optional: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+   - Optional: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `ALLOWED_EMAILS` (comma-separated; only these can use Google sign-in)
 2. Install dependencies and run:
    - `npm install`
    - `npm run dev`
@@ -52,13 +54,14 @@ Production ranch management web app for tracking riding lessons, terrain rides, 
 - `npm run dev` — start local dev server
 - `npm run build` — generate Prisma client, build app
 - `npm run start` — start production server
-- `npm run lint` — run Next.js lint
-- `npm run prisma:migrate` — run Prisma dev migrations
+- `npm run lint` — run ESLint
+- `npm test` — run the billing and validation tests
+- `npm run prisma:migrate` — run Prisma dev migrations (refuses to run unless the database is local)
 - `npm run prisma:migrate:deploy` — run Prisma deploy migrations
 - `npm run prisma:studio` — open Prisma Studio
 
 ## Database
-- Local development can use a local Postgres instance.
+- Use a local Postgres instance for development, never the production URL.
 - Hosted Postgres (Neon/Vercel) works by setting `DATABASE_URL`.
 - Build step runs `prisma generate && next build`.
 

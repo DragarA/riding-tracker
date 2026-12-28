@@ -1,68 +1,45 @@
 import { NextResponse } from "next/server";
+import { ApiError, monthFrom, route } from "@/lib/api";
+import { boardingTotal } from "@/lib/billing";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { boardingCreateSchema } from "@/lib/schemas";
 
-interface BoardingEntry {
-  clientId: string;
-  month: number;
-  year: number;
-  baseRateAtTime?: number;
-  additionalFees?: number;
-  notes?: string | null;
-}
+export const GET = route(async (request) => {
+  const boarding = await prisma.boardingLog.findMany({
+    where: monthFrom(request),
+    include: { client: true },
+    orderBy: { createdAt: "desc" }
+  });
+  return NextResponse.json(boarding);
+});
 
-export async function GET(request: Request) {
-  try {
-    await requireSession();
-    const { searchParams } = new URL(request.url);
-    const month = Number(searchParams.get("month"));
-    const year = Number(searchParams.get("year"));
+export const POST = route(async (request) => {
+  const { entries } = boardingCreateSchema.parse(await request.json());
 
-    const where = Number.isFinite(month) && Number.isFinite(year)
-      ? { month, year }
-      : {};
+  // There is no unique index on client + month yet, so a serializable
+  // transaction is what stops two clicks from billing someone twice.
+  const created = await prisma.$transaction(
+    async (tx) => {
+      const ids = [...new Set(entries.map((entry) => entry.clientId))];
+      const boarders = await tx.client.count({ where: { id: { in: ids }, type: "BOARDER" } });
+      if (boarders !== ids.length) throw new ApiError(400, "One of these boarders no longer exists.");
 
-    const boarding = await prisma.boardingLog.findMany({
-      where,
-      include: { client: true },
-      orderBy: { createdAt: "desc" }
-    });
+      const already = await tx.boardingLog.findMany({
+        where: { OR: entries.map(({ clientId, month, year }) => ({ clientId, month, year })) },
+        include: { client: true }
+      });
+      if (already.length > 0) {
+        throw new ApiError(409, `${already[0].client.name} is already billed for this month.`);
+      }
 
-    return NextResponse.json(boarding);
-  } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-}
-
-export async function POST(request: Request) {
-  try {
-    await requireSession();
-    const body = await request.json();
-    const entries: BoardingEntry[] = Array.isArray(body.entries) ? body.entries : [];
-
-    const created = await prisma.$transaction(
-      entries.map((entry: BoardingEntry) => {
-        const baseRateAtTime = Number(entry.baseRateAtTime ?? 0);
-        const additionalFees = Number(entry.additionalFees ?? 0);
-        const totalOwed = Number((baseRateAtTime + additionalFees).toFixed(2));
-        return prisma.boardingLog.create({
-          data: {
-            clientId: entry.clientId,
-            month: Number(entry.month),
-            year: Number(entry.year),
-            baseRateAtTime,
-            additionalFees,
-            notes: entry.notes || null,
-            totalOwed,
-            paid: false
-          },
-          include: { client: true }
-        });
-      })
-    );
-
-    return NextResponse.json(created, { status: 201 });
-  } catch (error) {
-    return NextResponse.json({ error: "Unable to commit boarding" }, { status: 400 });
-  }
-}
+      return tx.boardingLog.createManyAndReturn({
+        data: entries.map((entry) => ({
+          ...entry,
+          totalOwed: boardingTotal(entry.baseRateAtTime, entry.additionalFees)
+        }))
+      });
+    },
+    { isolationLevel: "Serializable" }
+  );
+  return NextResponse.json(created, { status: 201 });
+});

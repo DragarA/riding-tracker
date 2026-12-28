@@ -1,27 +1,10 @@
 import { NextResponse } from "next/server";
+import { route, type IdContext } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { clientUpdateSchema } from "@/lib/schemas";
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await requireSession();
-    const { id } = await params;
-    const body = await request.json();
-
-    const client = await prisma.client.update({
-      where: { id },
-      data: {
-        defaultRate: body.defaultRate !== undefined ? Number(body.defaultRate) : undefined,
-        name: body.name,
-        active: body.active
-      }
-    });
-
-    return NextResponse.json(client);
-  } catch (error) {
-    return NextResponse.json({ error: "Unable to update client" }, { status: 400 });
-  }
-}
+export const PATCH = route<IdContext>(async (request, { params }) => {
+  const { id } = await params;
+  const data = clientUpdateSchema.parse(await request.json());
+  return NextResponse.json(await prisma.client.update({ where: { id }, data }));
+});
